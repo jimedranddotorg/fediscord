@@ -107,11 +107,14 @@ make release
 
 ## Automated Rolling Snapshot Releases
 
-`.github/workflows/release.yml` and `.goreleaser.yml` publish rolling snapshot builds automatically on every push to `main` (and via manual `workflow_dispatch`):
+`.github/workflows/release.yml` and `.goreleaser.yml` automatically publish snapshot releases on every push to `main` (and via manual `workflow_dispatch`):
 
 - Runs `go vet` across Linux, Windows, macOS, FreeBSD, OpenBSD, NetBSD, and DragonFly BSD plus `go test -race -shuffle=on ./...`.
-- Builds `CGO_ENABLED=0` snapshot archives and `checksums.txt` for all 24 OS/architecture targets using `YYYY.MM.DD-<commit>` snapshot versioning.
-- Updates the rolling `snapshot` GitHub Release with the latest binaries, checksums, and recent commit summary.
+- Classifies each commit into a release tag based on the 6-character commit SHA:
+  - **`<6char>-dirty`** (standard release): triggered for `feat:` commits, breaking changes (`!:` / `BREAKING CHANGE`), `[big]`/`[major]` markers, or larger multi-file code changes (`>= 6` files or `>= 250` lines).
+  - **`<6char>-smalldirty`** (pre-release): triggered automatically for smaller fixes (`fix:`, `docs:`, `ci:`, `chore:`, `test:`, `style:`, small `refactor:`) or `[small]` markers.
+  - Add `[skip release]` in a commit message to skip publishing for that commit.
+- Attaches `CGO_ENABLED=0` release archives for all 24 OS/architecture targets, `checksums.txt`, and generated change notes since the previous snapshot release.
 
 ---
 

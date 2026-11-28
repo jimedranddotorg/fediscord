@@ -61,7 +61,7 @@ checksum:
   name_template: checksums.txt
 
 snapshot:
-  version_template: '{{ .Now.Format "2006.01.02" }}-{{ .ShortCommit }}'
+  version_template: '{{ if .Env.RELEASE_VERSION }}{{ .Env.RELEASE_VERSION }}{{ else }}{{ printf "%.6s" .FullCommit }}-dirty{{ end }}'
 
 changelog:
   disable: true

@@ -4,6 +4,16 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      release_type:
+        description: "Release classification (auto, dirty, or smalldirty)"
+        required: false
+        default: "auto"
+        type: choice
+        options:
+          - auto
+          - dirty
+          - smalldirty
 
 permissions: {}
 
@@ -12,40 +22,118 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  verify:
-    name: Verify before snapshot release
+  classify-and-verify:
+    name: Classify & verify
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    outputs:
+      should_release: ${{ steps.classify.outputs.should_release }}
+      release_kind: ${{ steps.classify.outputs.release_kind }}
+      release_tag: ${{ steps.classify.outputs.release_tag }}
+      short_sha: ${{ steps.classify.outputs.short_sha }}
 
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          fetch-depth: 0
           persist-credentials: false
 
+      - name: Classify change size
+        id: classify
+        env:
+          COMMIT_SHA: ${{ github.sha }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TYPE: ${{ inputs.release_type }}
+        run: |
+          set -euo pipefail
+          short6="${COMMIT_SHA:0:6}"
+          msg="$(git log -1 --format=%B "$COMMIT_SHA")"
+          subject="$(git log -1 --format=%s "$COMMIT_SHA")"
+
+          if [[ "$EVENT_NAME" != "workflow_dispatch" ]] && grep -qi '\[skip release\]' <<<"$msg"; then
+            {
+              echo "should_release=false"
+              echo "release_kind=skip"
+              echo "release_tag="
+              echo "short_sha=${short6}"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          kind=""
+          if [[ "$EVENT_NAME" == "workflow_dispatch" && "$INPUT_TYPE" != "auto" && -n "$INPUT_TYPE" ]]; then
+            kind="$INPUT_TYPE"
+          elif grep -qi '\[small\]' <<<"$msg"; then
+            kind="smalldirty"
+          elif grep -qiE '\[big\]|\[major\]|BREAKING CHANGE' <<<"$msg"; then
+            kind="dirty"
+          elif grep -qiE '^[a-z]+(\([^)]*\))?!:' <<<"$subject"; then
+            kind="dirty"
+          elif grep -qiE '^feat(\([^)]*\))?:' <<<"$subject"; then
+            kind="dirty"
+          else
+            if git rev-parse "${COMMIT_SHA}^" >/dev/null 2>&1; then
+              code_files=0
+              code_lines=0
+              while IFS=$'\t' read -r added deleted path; do
+                [[ -z "${path:-}" ]] && continue
+                case "$path" in
+                  *.md|.github/*|.gitignore|.golangci.yml)
+                    continue
+                    ;;
+                esac
+                code_files=$((code_files + 1))
+                if [[ "$added" =~ ^[0-9]+$ && "$deleted" =~ ^[0-9]+$ ]]; then
+                  code_lines=$((code_lines + added + deleted))
+                fi
+              done < <(git diff --numstat "${COMMIT_SHA}^" "$COMMIT_SHA")
+
+              if (( code_files >= 6 || code_lines >= 250 )); then
+                kind="dirty"
+              else
+                kind="smalldirty"
+              fi
+            else
+              kind="dirty"
+            fi
+          fi
+
+          tag="${short6}-${kind}"
+          {
+            echo "should_release=true"
+            echo "release_kind=${kind}"
+            echo "release_tag=${tag}"
+            echo "short_sha=${short6}"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Set up Go
+        if: steps.classify.outputs.should_release == 'true'
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version: stable
 
       - name: Verify modules
+        if: steps.classify.outputs.should_release == 'true'
         run: |
           go mod verify
           go mod download
 
       - name: Vet all target platforms
+        if: steps.classify.outputs.should_release == 'true'
         run: |
           for os in linux windows darwin freebsd openbsd netbsd dragonfly; do
             GOOS="$os" go vet ./...
           done
 
       - name: Run race tests
+        if: steps.classify.outputs.should_release == 'true'
         run: go test -race -shuffle=on ./...
 
-  release-snapshot:
-    name: Publish rolling snapshot release
-    needs: verify
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+  release:
+    name: Publish ${{ needs.classify-and-verify.outputs.release_tag }}
+    needs: classify-and-verify
+    if: needs.classify-and-verify.outputs.should_release == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -61,33 +149,70 @@ jobs:
         with:
           go-version: stable
 
-      - name: Build rolling snapshot archives
+      - name: Build release archives for all platforms
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           version: "~> v2"
           args: release --snapshot --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_VERSION: ${{ needs.classify-and-verify.outputs.release_tag }}
 
-      - name: Publish rolling snapshot release
+      - name: Create GitHub release with binaries and change notes
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           REPO: ${{ github.repository }}
           COMMIT_SHA: ${{ github.sha }}
           REF_NAME: ${{ github.ref_name }}
+          RELEASE_TAG: ${{ needs.classify-and-verify.outputs.release_tag }}
+          RELEASE_KIND: ${{ needs.classify-and-verify.outputs.release_kind }}
         run: |
           set -euo pipefail
-          short_sha="${COMMIT_SHA:0:7}"
-          snap_date="$(date -u +%Y.%m.%d)"
-          snap_ver="${snap_date}-${short_sha}"
+
+          prev_tag="$(git tag --sort=-creatordate | grep -E '^[0-9a-f]{6}-(dirty|smalldirty)$' | grep -vxF "$RELEASE_TAG" | head -n 1 || true)"
+          commit_subject="$(git log -1 --format=%s "$COMMIT_SHA")"
+          commit_body="$(git log -1 --format=%b "$COMMIT_SHA")"
+          title_subject="$commit_subject"
+          if (( ${#title_subject} > 72 )); then
+            title_subject="${title_subject:0:69}..."
+          fi
+          release_title="${RELEASE_TAG}: ${title_subject}"
+
+          if [[ "$RELEASE_KIND" == "dirty" ]]; then
+            kind_label="Feature / Major Snapshot Release"
+            prerelease_flag=""
+          else
+            kind_label="Small Fix Snapshot Release"
+            prerelease_flag="--prerelease"
+          fi
 
           notes_file="$(mktemp)"
           {
-            printf 'Automated rolling snapshot build (`%s`) from `%s` (`%s`).\n\n' "$snap_ver" "$REF_NAME" "$short_sha"
-            printf '### Recent Changes\n'
-            git log -n 10 --pretty=format:'- %h %s'
-            printf '\n'
+            printf '## %s (`%s`)\n\n' "$kind_label" "$RELEASE_TAG"
+            printf -- '- **Commit:** `%s` (`%s`)\n' "$COMMIT_SHA" "$REF_NAME"
+            printf -- '- **Summary:** %s\n\n' "$commit_subject"
+
+            if [[ -n "$commit_body" ]]; then
+              printf '### Commit Details\n\n%s\n\n' "$commit_body"
+            fi
+
+            if [[ -n "$prev_tag" ]] && git rev-parse "$prev_tag" >/dev/null 2>&1; then
+              printf '### Changes Since `%s`\n\n' "$prev_tag"
+              git log --no-merges --pretty=format:'- %h %s (%an)' "${prev_tag}..${COMMIT_SHA}" || true
+              printf '\n\n'
+              printf '### Diff Summary\n\n```text\n'
+              git diff --stat "${prev_tag}..${COMMIT_SHA}" || true
+              printf '\n```\n\n'
+            else
+              printf '### Changed Files\n\n```text\n'
+              git show --stat --format="" "$COMMIT_SHA"
+              printf '\n```\n\n'
+            fi
+
+            printf '### Artifacts & Verification\n\n'
+            printf 'Static `CGO_ENABLED=0` binaries for Linux (glibc/musl), FreeBSD, OpenBSD, NetBSD, DragonFly BSD, macOS, and Windows.\n'
+            printf 'Verify integrity using `checksums.txt` (`sha256sum -c checksums.txt`).\n'
           } > "$notes_file"
 
           shopt -s nullglob
@@ -97,24 +222,28 @@ jobs:
             exit 1
           fi
 
-          if gh api "repos/${REPO}/git/ref/tags/snapshot" >/dev/null 2>&1; then
-            gh api -X PATCH "repos/${REPO}/git/refs/tags/snapshot" -f sha="$COMMIT_SHA" -F force=true >/dev/null
+          if gh api "repos/${REPO}/git/ref/tags/${RELEASE_TAG}" >/dev/null 2>&1; then
+            gh api -X PATCH "repos/${REPO}/git/refs/tags/${RELEASE_TAG}" -f sha="$COMMIT_SHA" -F force=true >/dev/null
           else
-            gh api -X POST "repos/${REPO}/git/refs" -f ref="refs/tags/snapshot" -f sha="$COMMIT_SHA" >/dev/null
+            gh api -X POST "repos/${REPO}/git/refs" -f ref="refs/tags/${RELEASE_TAG}" -f sha="$COMMIT_SHA" >/dev/null
           fi
 
-          if gh release view snapshot >/dev/null 2>&1; then
-            mapfile -t old_assets < <(gh release view snapshot --json assets --jq '.assets[].name')
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            mapfile -t old_assets < <(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name')
             for asset in "${old_assets[@]}"; do
-              gh release delete-asset snapshot "$asset" --yes
+              gh release delete-asset "$RELEASE_TAG" "$asset" --yes
             done
-            gh release upload snapshot "${assets[@]}" --clobber
-            gh release edit snapshot \
-              --title "Rolling Snapshot ($snap_ver)" \
-              --notes-file "$notes_file"
+            gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
+            if [[ -n "$prerelease_flag" ]]; then
+              gh release edit "$RELEASE_TAG" --prerelease --title "$release_title" --notes-file "$notes_file"
+            else
+              gh release edit "$RELEASE_TAG" --prerelease=false --title "$release_title" --notes-file "$notes_file"
+            fi
           else
-            gh release create snapshot "${assets[@]}" \
-              --title "Rolling Snapshot ($snap_ver)" \
-              --notes-file "$notes_file"
+            if [[ -n "$prerelease_flag" ]]; then
+              gh release create "$RELEASE_TAG" "${assets[@]}" --prerelease --title "$release_title" --notes-file "$notes_file"
+            else
+              gh release create "$RELEASE_TAG" "${assets[@]}" --title "$release_title" --notes-file "$notes_file"
+            fi
           fi
           rm -f "$notes_file"
