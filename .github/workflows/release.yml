@@ -165,7 +165,6 @@ jobs:
           GH_REPO: ${{ github.repository }}
           REPO: ${{ github.repository }}
           COMMIT_SHA: ${{ github.sha }}
-          REF_NAME: ${{ github.ref_name }}
           RELEASE_TAG: ${{ needs.classify-and-verify.outputs.release_tag }}
           RELEASE_KIND: ${{ needs.classify-and-verify.outputs.release_kind }}
         run: |
@@ -173,47 +172,21 @@ jobs:
 
           prev_tag="$(git tag --sort=-creatordate | grep -E '^[0-9a-f]{6}-([0-9]{6}-)?(dirty|smalldirty)$' | grep -vxF "$RELEASE_TAG" | head -n 1 || true)"
           commit_subject="$(git log -1 --format=%s "$COMMIT_SHA")"
-          commit_body="$(git log -1 --format=%b "$COMMIT_SHA")"
-          title_subject="$commit_subject"
-          if (( ${#title_subject} > 72 )); then
-            title_subject="${title_subject:0:69}..."
-          fi
-          release_title="${RELEASE_TAG}: ${title_subject}"
 
           if [[ "$RELEASE_KIND" == "dirty" ]]; then
-            kind_label="Feature / Major Snapshot Release"
             prerelease_flag=""
           else
-            kind_label="Small Fix Snapshot Release"
             prerelease_flag="--prerelease"
           fi
 
           notes_file="$(mktemp)"
           {
-            printf '## %s (`%s`)\n\n' "$kind_label" "$RELEASE_TAG"
-            printf -- '- **Commit:** `%s` (`%s`)\n' "$COMMIT_SHA" "$REF_NAME"
-            printf -- '- **Summary:** %s\n\n' "$commit_subject"
-
-            if [[ -n "$commit_body" ]]; then
-              printf '### Commit Details\n\n%s\n\n' "$commit_body"
-            fi
-
             if [[ -n "$prev_tag" ]] && git rev-parse "$prev_tag" >/dev/null 2>&1; then
-              printf '### Changes Since `%s`\n\n' "$prev_tag"
-              git log --no-merges --pretty=format:'- %h %s (%an)' "${prev_tag}..${COMMIT_SHA}" || true
-              printf '\n\n'
-              printf '### Diff Summary\n\n```text\n'
-              git diff --stat "${prev_tag}..${COMMIT_SHA}" || true
-              printf '\n```\n\n'
+              git log --no-merges --pretty=format:'- %h %s' "${prev_tag}..${COMMIT_SHA}" || printf -- '- %s %s\n' "${COMMIT_SHA:0:7}" "$commit_subject"
+              printf '\n'
             else
-              printf '### Changed Files\n\n```text\n'
-              git show --stat --format="" "$COMMIT_SHA"
-              printf '\n```\n\n'
+              printf -- '- %s %s\n' "${COMMIT_SHA:0:7}" "$commit_subject"
             fi
-
-            printf '### Artifacts & Verification\n\n'
-            printf 'Static `CGO_ENABLED=0` binaries for Linux (glibc/musl), FreeBSD, OpenBSD, NetBSD, DragonFly BSD, macOS, and Windows.\n'
-            printf 'Verify integrity using `checksums.txt` (`sha256sum -c checksums.txt`).\n'
           } > "$notes_file"
 
           shopt -s nullglob
@@ -236,15 +209,15 @@ jobs:
             done
             gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
             if [[ -n "$prerelease_flag" ]]; then
-              gh release edit "$RELEASE_TAG" --prerelease --title "$release_title" --notes-file "$notes_file"
+              gh release edit "$RELEASE_TAG" --prerelease --title "$RELEASE_TAG" --notes-file "$notes_file"
             else
-              gh release edit "$RELEASE_TAG" --prerelease=false --title "$release_title" --notes-file "$notes_file"
+              gh release edit "$RELEASE_TAG" --prerelease=false --title "$RELEASE_TAG" --notes-file "$notes_file"
             fi
           else
             if [[ -n "$prerelease_flag" ]]; then
-              gh release create "$RELEASE_TAG" "${assets[@]}" --prerelease --title "$release_title" --notes-file "$notes_file"
+              gh release create "$RELEASE_TAG" "${assets[@]}" --prerelease --title "$RELEASE_TAG" --notes-file "$notes_file"
             else
-              gh release create "$RELEASE_TAG" "${assets[@]}" --title "$release_title" --notes-file "$notes_file"
+              gh release create "$RELEASE_TAG" "${assets[@]}" --title "$RELEASE_TAG" --notes-file "$notes_file"
             fi
           fi
           rm -f "$notes_file"
