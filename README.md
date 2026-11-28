@@ -105,12 +105,13 @@ make release
 
 ---
 
-## Automated GitHub Releases
+## Automated Rolling Snapshot Releases
 
-`.github/workflows/release.yml` and `.goreleaser.yml` automate releases on every Git change:
+`.github/workflows/release.yml` and `.goreleaser.yml` publish rolling snapshot builds automatically on every push to `main` (and via manual `workflow_dispatch`):
 
-- **Every push to `main`** (and manual `workflow_dispatch`): runs `go vet` across Linux/Windows/macOS/FreeBSD/OpenBSD/NetBSD/DragonFly and `go test -race -shuffle=on ./...`, then builds snapshot archives + `checksums.txt` for all 24 OS/arch targets and updates the rolling **`edge`** GitHub Pre-release.
-- **Every version tag push (`v*`, e.g. `v1.0.0`):** runs the same verification gate and publishes a permanent versioned GitHub Release via GoReleaser with all archives, checksums, and changelog.
+- Runs `go vet` across Linux, Windows, macOS, FreeBSD, OpenBSD, NetBSD, and DragonFly BSD plus `go test -race -shuffle=on ./...`.
+- Builds `CGO_ENABLED=0` snapshot archives and `checksums.txt` for all 24 OS/architecture targets using `YYYY.MM.DD-<commit>` snapshot versioning.
+- Updates the rolling `snapshot` GitHub Release with the latest binaries, checksums, and recent commit summary.
 
 ---
 

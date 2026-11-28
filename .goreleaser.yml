@@ -61,14 +61,7 @@ checksum:
   name_template: checksums.txt
 
 snapshot:
-  version_template: "{{ incpatch .Version }}-dev.{{ .ShortCommit }}"
+  version_template: '{{ .Now.Format "2006.01.02" }}-{{ .ShortCommit }}'
 
 changelog:
-  sort: asc
-  filters:
-    exclude:
-      - "^docs:"
-      - "^test:"
-      - "^ci:"
-      - "^chore:"
-      - "^style:"
+  disable: true

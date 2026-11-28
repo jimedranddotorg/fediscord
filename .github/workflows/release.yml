@@ -3,7 +3,6 @@ name: Release
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   workflow_dispatch:
 
 permissions: {}
@@ -14,7 +13,7 @@ concurrency:
 
 jobs:
   verify:
-    name: Verify before release
+    name: Verify before snapshot release
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -43,35 +42,8 @@ jobs:
       - name: Run race tests
         run: go test -race -shuffle=on ./...
 
-  release-tag:
-    name: Publish tagged release
-    needs: verify
-    if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Set up Go
-        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
-        with:
-          go-version: stable
-
-      - name: Run GoReleaser
-        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
-        with:
-          version: "~> v2"
-          args: release --clean
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-  release-edge:
-    name: Publish rolling edge pre-release
+  release-snapshot:
+    name: Publish rolling snapshot release
     needs: verify
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
@@ -89,7 +61,7 @@ jobs:
         with:
           go-version: stable
 
-      - name: Build snapshot archives
+      - name: Build rolling snapshot archives
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           version: "~> v2"
@@ -97,18 +69,23 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Publish rolling edge pre-release
+      - name: Publish rolling snapshot release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          REPO: ${{ github.repository }}
           COMMIT_SHA: ${{ github.sha }}
           REF_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           short_sha="${COMMIT_SHA:0:7}"
+          snap_date="$(date -u +%Y.%m.%d)"
+          snap_ver="${snap_date}-${short_sha}"
+
           notes_file="$(mktemp)"
           {
-            printf 'Automated rolling build from `%s` (`%s`).\n\n' "$REF_NAME" "$short_sha"
-            printf '### Recent Commits\n'
+            printf 'Automated rolling snapshot build (`%s`) from `%s` (`%s`).\n\n' "$snap_ver" "$REF_NAME" "$short_sha"
+            printf '### Recent Changes\n'
             git log -n 10 --pretty=format:'- %h %s'
             printf '\n'
           } > "$notes_file"
@@ -120,22 +97,24 @@ jobs:
             exit 1
           fi
 
-          if gh release view edge >/dev/null 2>&1; then
-            mapfile -t old_assets < <(gh release view edge --json assets --jq '.assets[].name')
+          if gh api "repos/${REPO}/git/ref/tags/snapshot" >/dev/null 2>&1; then
+            gh api -X PATCH "repos/${REPO}/git/refs/tags/snapshot" -f sha="$COMMIT_SHA" -F force=true >/dev/null
+          else
+            gh api -X POST "repos/${REPO}/git/refs" -f ref="refs/tags/snapshot" -f sha="$COMMIT_SHA" >/dev/null
+          fi
+
+          if gh release view snapshot >/dev/null 2>&1; then
+            mapfile -t old_assets < <(gh release view snapshot --json assets --jq '.assets[].name')
             for asset in "${old_assets[@]}"; do
-              gh release delete-asset edge "$asset" --yes
+              gh release delete-asset snapshot "$asset" --yes
             done
-            gh release upload edge "${assets[@]}" --clobber
-            gh release edit edge \
-              --prerelease \
-              --target "$COMMIT_SHA" \
-              --title "Edge Build ($short_sha)" \
+            gh release upload snapshot "${assets[@]}" --clobber
+            gh release edit snapshot \
+              --title "Rolling Snapshot ($snap_ver)" \
               --notes-file "$notes_file"
           else
-            gh release create edge "${assets[@]}" \
-              --prerelease \
-              --target "$COMMIT_SHA" \
-              --title "Edge Build ($short_sha)" \
+            gh release create snapshot "${assets[@]}" \
+              --title "Rolling Snapshot ($snap_ver)" \
               --notes-file "$notes_file"
           fi
           rm -f "$notes_file"
