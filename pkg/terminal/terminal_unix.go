@@ -2,19 +2,12 @@
 
 package terminal
 
-import (
-	"golang.org/x/term"
-	"os"
-)
-
-func ReadPassword() ([]byte, error) {
-	return term.ReadPassword(int(os.Stdin.Fd()))
+// PrepareConsole ensures the terminal is ready for ANSI output when supported.
+func PrepareConsole() bool {
+	return SupportsColor()
 }
 
+// ClearScreen returns the ANSI sequence to clear the terminal viewport and scrollback.
 func ClearScreen() string {
 	return "\033[H\033[2J"
-}
-
-func IsTerminal() bool {
-	return term.IsTerminal(int(os.Stdout.Fd()))
 }

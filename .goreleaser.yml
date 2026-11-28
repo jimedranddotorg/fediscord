@@ -1,0 +1,74 @@
+version: 2
+
+project_name: fediscord
+
+before:
+  hooks:
+    - go mod tidy
+
+builds:
+  - id: fediscord
+    main: ./cmd/fediscord
+    binary: fediscord
+    flags:
+      - -trimpath
+    env:
+      - CGO_ENABLED=0
+    ldflags:
+      - -s -w -X main.version={{.Version}}
+    mod_timestamp: "{{ .CommitTimestamp }}"
+    targets:
+      - linux_amd64_v1
+      - linux_arm64_v8.0
+      - linux_arm_6
+      - linux_386_sse2
+      - darwin_amd64_v1
+      - darwin_arm64_v8.0
+      - windows_amd64_v1
+      - windows_arm64_v8.0
+      - windows_386_sse2
+      - freebsd_amd64_v1
+      - freebsd_arm64_v8.0
+      - freebsd_arm_6
+      - freebsd_386_sse2
+      - openbsd_amd64_v1
+      - openbsd_arm64_v8.0
+      - openbsd_arm_6
+      - openbsd_386_sse2
+      - openbsd_ppc64_power8
+      - openbsd_riscv64_rva20u64
+      - netbsd_amd64_v1
+      - netbsd_arm64_v8.0
+      - netbsd_arm_6
+      - netbsd_386_sse2
+      - dragonfly_amd64_v1
+
+archives:
+  - id: default
+    formats:
+      - tar.gz
+    name_template: >-
+      {{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}{{ with .Arm }}v{{ . }}{{ end }}
+    format_overrides:
+      - goos: windows
+        formats:
+          - zip
+    files:
+      - LICENSE
+      - README.md
+
+checksum:
+  name_template: checksums.txt
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-dev.{{ .ShortCommit }}"
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+      - "^ci:"
+      - "^chore:"
+      - "^style:"
