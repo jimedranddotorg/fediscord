@@ -8,6 +8,7 @@ import (
 	"io"
 	"strings"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/huh"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/spf13/cobra"
@@ -67,6 +68,127 @@ func (p *prompter) huhTheme() *huh.Theme {
 	return huh.ThemeBase()
 }
 
+type centeredFormModel struct {
+	header  string
+	form    *huh.Form
+	width   int
+	height  int
+	useClr  bool
+	aborted bool
+}
+
+func newCenteredFormModel(header string, form *huh.Form, useColor bool) centeredFormModel {
+	w, h := terminal.Size()
+	if w <= 0 {
+		w = 80
+	}
+	if h <= 0 {
+		h = 24
+	}
+
+	form.WithWidth(min(max(w-10, 36), 68))
+
+	return centeredFormModel{
+		header: header,
+		form:   form,
+		width:  w,
+		height: h,
+		useClr: useColor,
+	}
+}
+
+func (m centeredFormModel) Init() tea.Cmd {
+	return m.form.Init()
+}
+
+func (m centeredFormModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.width = msg.Width
+		m.height = msg.Height
+		m.form.WithWidth(min(max(m.width-10, 36), 68))
+	case tea.KeyMsg:
+		if msg.String() == "ctrl+c" || msg.String() == "esc" {
+			m.aborted = true
+			return m, tea.Quit
+		}
+	}
+
+	updated, cmd := m.form.Update(msg)
+	if f, ok := updated.(*huh.Form); ok {
+		m.form = f
+	}
+
+	switch m.form.State {
+	case huh.StateCompleted:
+		return m, tea.Quit
+	case huh.StateAborted:
+		m.aborted = true
+		return m, tea.Quit
+	}
+
+	return m, cmd
+}
+
+func (m centeredFormModel) View() string {
+	cardW := min(max(m.width-6, 40), 74)
+
+	border := lipgloss.RoundedBorder()
+	borderStyle := lipgloss.NewStyle().Border(border).Padding(1, 2).Width(cardW)
+	titleStyle := lipgloss.NewStyle().Bold(true)
+	hintStyle := lipgloss.NewStyle().Faint(true)
+
+	if m.useClr {
+		accent := lipgloss.AdaptiveColor{Light: "#0B6E99", Dark: "#56D4DD"}
+		muted := lipgloss.AdaptiveColor{Light: "#57606A", Dark: "#8B949E"}
+		borderStyle = borderStyle.BorderForeground(accent)
+		titleStyle = titleStyle.Foreground(accent)
+		hintStyle = lipgloss.NewStyle().Foreground(muted)
+	}
+
+	header := titleStyle.Render(m.header)
+	body := m.form.View()
+	hint := hintStyle.Render("enter: continue  ·  esc / ctrl+c: cancel")
+
+	card := borderStyle.Render(lipgloss.JoinVertical(lipgloss.Left, header, "", body))
+	stack := lipgloss.JoinVertical(lipgloss.Center, card, hint)
+
+	return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, stack)
+}
+
+func (p *prompter) runCenteredForm(ctx context.Context, field huh.Field) error {
+	form := huh.NewForm(huh.NewGroup(field)).
+		WithTheme(p.huhTheme()).
+		WithShowHelp(true)
+
+	header := "fediscord · " + p.state.svc.Version()
+	model := newCenteredFormModel(header, form, p.useColor)
+
+	defer func() {
+		if r := recover(); r != nil {
+			_, _ = fmt.Fprint(p.errOut, "\x1b[?1049l")
+			panic(r)
+		}
+	}()
+
+	prog := tea.NewProgram(
+		model,
+		tea.WithAltScreen(),
+		tea.WithInput(p.in),
+		tea.WithOutput(p.errOut),
+		tea.WithContext(ctx),
+	)
+	finalModel, err := prog.Run()
+	if err != nil {
+		return err
+	}
+	if cm, ok := finalModel.(centeredFormModel); ok && cm.aborted {
+		return huh.ErrUserAborted
+	}
+
+	return nil
+}
+
 func (p *prompter) inputLine(ctx context.Context, title, placeholder string, validate func(string) error) (string, error) {
 	if !p.state.isInteractive() {
 		return "", usageError("interactive input disabled; provide required flags")
@@ -82,12 +204,7 @@ func (p *prompter) inputLine(ctx context.Context, title, placeholder string, val
 			field = field.Validate(validate)
 		}
 
-		err := huh.NewForm(huh.NewGroup(field)).
-			WithInput(p.in).
-			WithOutput(p.errOut).
-			WithTheme(p.huhTheme()).
-			RunWithContext(ctx)
-		if err != nil {
+		if err := p.runCenteredForm(ctx, field); err != nil {
 			return "", err
 		}
 		return strings.TrimSpace(value), nil
@@ -128,12 +245,7 @@ func (p *prompter) inputSecret(ctx context.Context, title string, validate func(
 			field = field.Validate(validate)
 		}
 
-		err := huh.NewForm(huh.NewGroup(field)).
-			WithInput(p.in).
-			WithOutput(p.errOut).
-			WithTheme(p.huhTheme()).
-			RunWithContext(ctx)
-		if err != nil {
+		if err := p.runCenteredForm(ctx, field); err != nil {
 			return "", err
 		}
 		return strings.TrimSpace(value), nil
@@ -177,12 +289,7 @@ func (p *prompter) selectBackend(ctx context.Context, gpgAvailable bool) (storag
 			Options(opts...).
 			Value(&choice)
 
-		err := huh.NewForm(huh.NewGroup(field)).
-			WithInput(p.in).
-			WithOutput(p.errOut).
-			WithTheme(p.huhTheme()).
-			RunWithContext(ctx)
-		if err != nil {
+		if err := p.runCenteredForm(ctx, field); err != nil {
 			return storage.BackendUnknown, err
 		}
 		return choice, nil
@@ -234,12 +341,7 @@ func (p *prompter) confirm(ctx context.Context, title string, defaultYes bool) (
 			Negative("No").
 			Value(&value)
 
-		err := huh.NewForm(huh.NewGroup(field)).
-			WithInput(p.in).
-			WithOutput(p.errOut).
-			WithTheme(p.huhTheme()).
-			RunWithContext(ctx)
-		if err != nil {
+		if err := p.runCenteredForm(ctx, field); err != nil {
 			return false, err
 		}
 		return value, nil
@@ -323,10 +425,18 @@ func (p *prompter) renderURLCard(rawURL string) string {
 		return rawURL
 	}
 
+	w, _ := terminal.Size()
+	boxW := min(max(w-6, 40), 74)
 	box := lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
 		BorderForeground(lipgloss.AdaptiveColor{Light: "#1E7F3E", Dark: "#5CE08A"}).
-		Padding(0, 1)
+		Padding(0, 1).
+		Width(boxW).
+		Render(rawURL)
 
-	return box.Render(rawURL)
+	if w > boxW {
+		return lipgloss.PlaceHorizontal(w, lipgloss.Center, box)
+	}
+
+	return box
 }

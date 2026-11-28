@@ -48,6 +48,7 @@ jobs:
         run: |
           set -euo pipefail
           short6="${COMMIT_SHA:0:6}"
+          commit_yymmdd="$(TZ=UTC0 git show -s --format=%cd --date=format:%y%m%d "$COMMIT_SHA")"
           msg="$(git log -1 --format=%B "$COMMIT_SHA")"
           subject="$(git log -1 --format=%s "$COMMIT_SHA")"
 
@@ -99,7 +100,7 @@ jobs:
             fi
           fi
 
-          tag="${short6}-${kind}"
+          tag="${short6}-${commit_yymmdd}-${kind}"
           {
             echo "should_release=true"
             echo "release_kind=${kind}"
@@ -170,7 +171,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          prev_tag="$(git tag --sort=-creatordate | grep -E '^[0-9a-f]{6}-(dirty|smalldirty)$' | grep -vxF "$RELEASE_TAG" | head -n 1 || true)"
+          prev_tag="$(git tag --sort=-creatordate | grep -E '^[0-9a-f]{6}-([0-9]{6}-)?(dirty|smalldirty)$' | grep -vxF "$RELEASE_TAG" | head -n 1 || true)"
           commit_subject="$(git log -1 --format=%s "$COMMIT_SHA")"
           commit_body="$(git log -1 --format=%b "$COMMIT_SHA")"
           title_subject="$commit_subject"

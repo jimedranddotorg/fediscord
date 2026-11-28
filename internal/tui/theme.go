@@ -18,8 +18,11 @@ type theme struct {
 	success      lipgloss.Style
 	warning      lipgloss.Style
 	err          lipgloss.Style
+	divider      lipgloss.Style
+	headerBox    lipgloss.Style
 	panel        lipgloss.Style
-	activePanel  lipgloss.Style
+	dangerPanel  lipgloss.Style
+	inputBox     lipgloss.Style
 	selectedItem lipgloss.Style
 	normalItem   lipgloss.Style
 	footer       lipgloss.Style
@@ -39,8 +42,11 @@ func newTheme(forceMono bool) theme {
 			success:      lipgloss.NewStyle().Bold(true),
 			warning:      lipgloss.NewStyle().Bold(true),
 			err:          lipgloss.NewStyle().Bold(true),
-			panel:        lipgloss.NewStyle().Border(lipgloss.NormalBorder()).Padding(1, 2),
-			activePanel:  lipgloss.NewStyle().Border(lipgloss.DoubleBorder()).Padding(1, 2),
+			divider:      lipgloss.NewStyle().Faint(true),
+			headerBox:    lipgloss.NewStyle().Border(lipgloss.NormalBorder()).Padding(0, 2),
+			panel:        lipgloss.NewStyle().Border(lipgloss.NormalBorder()).Padding(0, 2),
+			dangerPanel:  lipgloss.NewStyle().Border(lipgloss.DoubleBorder()).Padding(0, 2),
+			inputBox:     lipgloss.NewStyle().Border(lipgloss.NormalBorder()).Padding(0, 1),
 			selectedItem: lipgloss.NewStyle().Bold(true).Reverse(true),
 			normalItem:   lipgloss.NewStyle(),
 			footer:       lipgloss.NewStyle().Faint(true),
@@ -64,8 +70,11 @@ func newTheme(forceMono bool) theme {
 		success:      lipgloss.NewStyle().Bold(true).Foreground(successColor),
 		warning:      lipgloss.NewStyle().Bold(true).Foreground(warningColor),
 		err:          lipgloss.NewStyle().Bold(true).Foreground(errorColor),
-		panel:        lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(borderColor).Padding(1, 2),
-		activePanel:  lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(accentColor).Padding(1, 2),
+		divider:      lipgloss.NewStyle().Foreground(borderColor),
+		headerBox:    lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(borderColor).Padding(0, 2),
+		panel:        lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(accentColor).Padding(0, 2),
+		dangerPanel:  lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(errorColor).Padding(0, 2),
+		inputBox:     lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(borderColor).Padding(0, 1),
 		selectedItem: lipgloss.NewStyle().Bold(true).Foreground(accentColor),
 		normalItem:   lipgloss.NewStyle(),
 		footer:       lipgloss.NewStyle().Foreground(mutedColor),

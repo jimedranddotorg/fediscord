@@ -43,6 +43,8 @@ type Options struct {
 	Out          io.Writer
 	NoClear      bool
 	Color        bool
+	Width        int
+	Height       int
 	SecretReader func() ([]byte, error)
 }
 
@@ -53,6 +55,8 @@ type Runner struct {
 	out          io.Writer
 	noClear      bool
 	color        bool
+	width        int
+	height       int
 	secretReader func() ([]byte, error)
 	notice       string
 	noticeErr    bool
@@ -66,12 +70,19 @@ func New(svc Service, opts Options) *Runner {
 		secret = defaultSecretReader(reader)
 	}
 
+	w, h := opts.Width, opts.Height
+	if w <= 0 && !opts.NoClear && terminal.IsOutputTerminal() {
+		w, h = terminal.Size()
+	}
+
 	return &Runner{
 		svc:          svc,
 		in:           reader,
 		out:          opts.Out,
 		noClear:      opts.NoClear,
 		color:        opts.Color,
+		width:        w,
+		height:       h,
 		secretReader: secret,
 	}
 }
@@ -621,6 +632,12 @@ func (r *Runner) promptUnlockPassphrase(backend storage.Backend, label string) (
 
 func (r *Runner) printHeader(title string) {
 	r.clearScreen()
+	if r.height > 22 {
+		topPad := max((r.height-18)/3, 1)
+		for range topPad {
+			fmt.Fprintln(r.out)
+		}
+	}
 	r.println(strings.Repeat("-", ruleWidth))
 	r.println(fmt.Sprintf("  fediscord (%s) - %s", r.svc.Version(), title))
 	r.println(strings.Repeat("-", ruleWidth))
@@ -661,7 +678,7 @@ func (r *Runner) printMenu() {
 }
 
 func (r *Runner) prompt(label string) (string, error) {
-	fmt.Fprint(r.out, label)
+	fmt.Fprint(r.out, r.leftMargin()+label)
 	line, err := r.in.ReadString('\n')
 	trimmed := strings.TrimSpace(line)
 	if err != nil {
@@ -674,9 +691,9 @@ func (r *Runner) prompt(label string) (string, error) {
 }
 
 func (r *Runner) promptSecret(label string) (string, error) {
-	fmt.Fprint(r.out, label)
+	fmt.Fprint(r.out, r.leftMargin()+label)
 	raw, err := r.secretReader()
-	r.println("")
+	fmt.Fprintln(r.out)
 	if err != nil {
 		return "", err
 	}
@@ -746,8 +763,19 @@ func (r *Runner) flushNotice() {
 	r.noticeErr = false
 }
 
+func (r *Runner) leftMargin() string {
+	if r.width <= ruleWidth+2 {
+		return ""
+	}
+	return strings.Repeat(" ", (r.width-ruleWidth)/2)
+}
+
 func (r *Runner) println(s string) {
-	fmt.Fprintln(r.out, s)
+	if s == "" {
+		fmt.Fprintln(r.out)
+		return
+	}
+	fmt.Fprintln(r.out, r.leftMargin()+s)
 }
 
 func (r *Runner) ok(s string) {

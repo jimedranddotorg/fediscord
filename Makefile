@@ -1,8 +1,11 @@
-BINARY     := fediscord
-CMD_PATH   := ./cmd/fediscord
-PREFIX     ?= /usr/local
-VERSION    := $(shell git describe --tags --always --dirty 2>/dev/null || echo "dev")
-LDFLAGS    := -ldflags "-X main.version=$(VERSION) -s -w"
+BINARY       := fediscord
+CMD_PATH     := ./cmd/fediscord
+PREFIX       ?= /usr/local
+COMMIT_SHORT := $(shell git rev-parse --short=6 HEAD 2>/dev/null)
+COMMIT_DATE  := $(shell TZ=UTC0 git show -s --format=%cd --date=format:%y%m%d HEAD 2>/dev/null)
+EXACT_TAG    := $(shell git describe --tags --exact-match 2>/dev/null)
+VERSION      := $(if $(EXACT_TAG),$(EXACT_TAG),$(if $(and $(COMMIT_SHORT),$(COMMIT_DATE)),$(COMMIT_SHORT)-$(COMMIT_DATE)-dirty,dev))
+LDFLAGS      := -ldflags "-X main.version=$(VERSION) -s -w"
 GO         := go
 HOST_GOOS  := $(shell $(GO) env GOOS)
 EXE_EXT    := $(if $(filter windows,$(HOST_GOOS)),.exe,)

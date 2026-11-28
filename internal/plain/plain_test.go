@@ -81,6 +81,8 @@ func TestRunner_InvalidChoiceNoticePersistsAndGenerateURLWorks(t *testing.T) {
 		In:      strings.NewReader(script),
 		Out:     &out,
 		NoClear: true,
+		Width:   100,
+		Height:  28,
 	})
 
 	if err := runner.Run(t.Context()); err != nil {

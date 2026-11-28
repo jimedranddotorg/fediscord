@@ -249,14 +249,39 @@ func NewModel(svc Service, mono bool) Model {
 
 func newTextInput(placeholder string, secret bool) textinput.Model {
 	ti := textinput.New()
+	ti.Prompt = "› "
 	ti.Placeholder = placeholder
 	ti.CharLimit = maxInputLimit
-	ti.Width = 48
+	ti.Width = 44
 	if secret {
 		ti.EchoMode = textinput.EchoPassword
 		ti.EchoCharacter = '•'
 	}
 	return ti
+}
+
+func (m *Model) cardWidth() int {
+	return min(max(m.width-4, minTermWidth-2), 74)
+}
+
+func (m *Model) syncInputWidths() {
+	w := max(m.cardWidth()-12, 20)
+	m.gen.passInput.Width = w
+	m.setup.passInput.Width = w
+	m.setup.confirmInput.Width = w
+	m.setup.tokenInput.Width = w
+	m.setup.handleInput.Width = w
+	m.token.passInput.Width = w
+	m.token.confirmInput.Width = w
+	m.token.tokenInput.Width = w
+	m.handle.input.Width = w
+	m.enc.currentPassInput.Width = w
+	m.enc.newPassInput.Width = w
+	m.enc.confirmInput.Width = w
+	m.check.input.Width = w
+	m.migrate.passInput.Width = w
+	m.migrate.confirmInput.Width = w
+	m.reset.input.Width = w
 }
 
 // Init implements tea.Model.

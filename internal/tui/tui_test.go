@@ -38,11 +38,25 @@ func TestModel_ResizeGateAndNavigation(t *testing.T) {
 		t.Fatalf("expected resize notice on tiny terminal, got:\n%s", small.View())
 	}
 
-	// Valid size renders home menu.
+	// Valid size renders home menu centered in viewport.
 	next, _ = small.Update(tea.WindowSizeMsg{Width: 90, Height: 28})
 	m = next.(Model)
-	if !strings.Contains(m.View(), "Generate Connection URL") {
-		t.Fatalf("expected home menu, got:\n%s", m.View())
+	homeView := m.View()
+	if !strings.Contains(homeView, "Generate Connection URL") {
+		t.Fatalf("expected home menu, got:\n%s", homeView)
+	}
+	if homeLines := strings.Split(homeView, "\n"); len(homeLines) != 28 {
+		t.Fatalf("expected full 28-row centered canvas, got %d lines", len(homeLines))
+	}
+	foundCenteredHeader := false
+	for _, line := range strings.Split(homeView, "\n") {
+		if strings.Contains(line, "fediscord") && strings.HasPrefix(line, "   ") {
+			foundCenteredHeader = true
+			break
+		}
+	}
+	if !foundCenteredHeader {
+		t.Fatalf("expected horizontally centered header in 90-col terminal, got:\n%s", homeView)
 	}
 
 	// Navigate down and back up.
@@ -230,8 +244,8 @@ func TestModel_SetupCheckEncryptionStatusAndResetViews(t *testing.T) {
 	// Open Setup (2) and step through Vault backend -> passphrase -> confirm -> token -> handle.
 	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'2'}})
 	m = next.(Model)
-	if m.screen != screenSetup || !strings.Contains(m.View(), "Choose Encryption Backend") {
-		t.Fatalf("expected setup backend screen, got screen=%v", m.screen)
+	if m.screen != screenSetup || !strings.Contains(m.View(), "Step 1/4 · Encryption Backend") {
+		t.Fatalf("expected setup backend screen, got screen=%v\n%s", m.screen, m.View())
 	}
 
 	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})

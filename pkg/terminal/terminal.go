@@ -28,6 +28,20 @@ func IsTerminal() bool {
 	return IsInputTerminal() && IsOutputTerminal()
 }
 
+// Size returns the terminal width and height on stdout, or (0, 0) if unavailable.
+func Size() (int, int) {
+	if !IsOutputTerminal() {
+		return 0, 0
+	}
+
+	w, h, err := term.GetSize(int(os.Stdout.Fd()))
+	if err != nil || w <= 0 || h <= 0 {
+		return 0, 0
+	}
+
+	return w, h
+}
+
 // SupportsColor reports whether ANSI escape sequences should be emitted to stdout.
 func SupportsColor() bool {
 	if !IsOutputTerminal() {

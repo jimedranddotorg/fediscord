@@ -13,6 +13,9 @@ import (
 	"strings"
 	"testing"
 
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/huh"
+
 	"github.com/jimed-rand/fediscord/internal/app"
 	"github.com/jimed-rand/fediscord/internal/plain"
 	"github.com/jimed-rand/fediscord/internal/tui"
@@ -311,6 +314,42 @@ func TestCLI_TokenHandleEncryptionAndModes(t *testing.T) {
 	rootPlain.SetArgs([]string{"--config-dir", cfgDir, "--plain"})
 	if err := rootPlain.Execute(); err != nil || !plainLaunched {
 		t.Fatalf("expected root --plain TTY to launch Plain runner, err=%v launched=%v", err, plainLaunched)
+	}
+}
+
+func TestCenteredFormModel_CentersAndAbortsOnEsc(t *testing.T) {
+	t.Parallel()
+
+	var value string
+	form := huh.NewForm(huh.NewGroup(
+		huh.NewInput().Title("Handle").Value(&value),
+	))
+	m := newCenteredFormModel("fediscord · test", form, false)
+
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 90, Height: 28})
+	m = next.(centeredFormModel)
+
+	view := m.View()
+	lines := strings.Split(view, "\n")
+	if len(lines) != 28 {
+		t.Fatalf("expected 28-line centered canvas, got %d", len(lines))
+	}
+
+	centered := false
+	for _, line := range lines {
+		if strings.Contains(line, "fediscord · test") && strings.HasPrefix(line, "   ") {
+			centered = true
+			break
+		}
+	}
+	if !centered {
+		t.Fatalf("expected horizontally centered card header, got:\n%s", view)
+	}
+
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = next.(centeredFormModel)
+	if !m.aborted {
+		t.Fatal("expected Esc to set aborted=true")
 	}
 }
 

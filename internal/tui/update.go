@@ -18,6 +18,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
+		m.syncInputWidths()
 		return m, nil
 
 	case spinner.TickMsg:
@@ -79,7 +80,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else if msg.result.OpenErr != "" {
 			m.setBanner(bannerWarn, "Could not open browser ("+msg.result.OpenErr+"); copy URL manually.")
 		} else {
-			m.setBanner(bannerSuccess, "Authorization URL ready. Press 'o' to open in browser or 'c' to copy.")
+			m.setBanner(bannerSuccess, "Authorization URL ready. Press Enter/o to open or c to copy.")
 		}
 		return m, nil
 
@@ -252,6 +253,7 @@ func (m Model) openScreen(target screen) (Model, tea.Cmd) {
 			openOnSubmit: true,
 			passInput:    newTextInput("Passphrase (blank for gpg-agent if using GPG)", true),
 		}
+		m.syncInputWidths()
 		if !m.status.HasToken || !m.status.HasHandle {
 			if m.status.HasLegacyPlainToken && !m.status.HasToken {
 				m.setBanner(bannerWarn, "Legacy plain-text token detected. Migrate it to encrypted storage first.")
@@ -272,6 +274,7 @@ func (m Model) openScreen(target screen) (Model, tea.Cmd) {
 			tokenInput:   newTextInput("Paste Discord user token", true),
 			handleInput:  newTextInput("@username@instance.domain", false),
 		}
+		m.syncInputWidths()
 		return m, nil
 
 	case screenUpdateToken:
@@ -280,6 +283,7 @@ func (m Model) openScreen(target screen) (Model, tea.Cmd) {
 			confirmInput: newTextInput("Confirm passphrase", true),
 			tokenInput:   newTextInput("Paste new Discord user token", true),
 		}
+		m.syncInputWidths()
 		if m.status.Backend != storage.BackendUnknown {
 			m.token.backend = m.status.Backend
 			m.token.step = tokenStepPassphrase
@@ -296,6 +300,7 @@ func (m Model) openScreen(target screen) (Model, tea.Cmd) {
 		if m.status.HasHandle {
 			m.handle.input.Placeholder = m.status.Handle
 		}
+		m.syncInputWidths()
 		return m, m.handle.input.Focus()
 
 	case screenEncryption:
@@ -307,12 +312,14 @@ func (m Model) openScreen(target screen) (Model, tea.Cmd) {
 			newPassInput:     newTextInput("New passphrase (min 8 chars for Vault)", true),
 			confirmInput:     newTextInput("Confirm new vault passphrase", true),
 		}
+		m.syncInputWidths()
 		return m, nil
 
 	case screenCheck:
 		m.check = checkState{
 			input: newTextInput("@username@instance.domain", false),
 		}
+		m.syncInputWidths()
 		return m, m.check.input.Focus()
 
 	case screenMigrate:
@@ -323,16 +330,46 @@ func (m Model) openScreen(target screen) (Model, tea.Cmd) {
 			passInput:    newTextInput("Vault passphrase (min 8 chars)", true),
 			confirmInput: newTextInput("Confirm vault passphrase", true),
 		}
+		m.syncInputWidths()
 		return m, nil
 
 	case screenReset:
 		m.reset = resetState{
-			input: newTextInput("Type DELETE to confirm", false),
+			input: newTextInput("DELETE", false),
 		}
+		m.syncInputWidths()
 		return m, m.reset.input.Focus()
 	}
 
 	return m, nil
+}
+
+// handleBackendPicker processes shared navigation/selection keys across all encryption pickers.
+func (m *Model) handleBackendPicker(msg tea.KeyMsg, idx *int) (chosen storage.Backend, submitted bool) {
+	switch msg.String() {
+	case "up", "k", "down", "j", "tab":
+		if m.status.GPGAvailable {
+			*idx = 1 - *idx
+		}
+		return storage.BackendUnknown, false
+	case "1":
+		*idx = 0
+		return storage.BackendVault, true
+	case "2":
+		if !m.status.GPGAvailable {
+			m.setBanner(bannerWarn, "gpg/gpg2 is not installed in PATH; choose Built-in Passphrase Vault.")
+			return storage.BackendUnknown, false
+		}
+		*idx = 1
+		return storage.BackendGPG, true
+	case "enter":
+		if *idx == 1 && m.status.GPGAvailable {
+			return storage.BackendGPG, true
+		}
+		return storage.BackendVault, true
+	default:
+		return storage.BackendUnknown, false
+	}
 }
 
 func (m Model) updateGenerateURLKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -343,7 +380,7 @@ func (m Model) updateGenerateURLKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	if m.gen.stage == genStageResult && m.gen.result != nil {
 		switch strings.ToLower(msg.String()) {
-		case "o":
+		case "o", "enter":
 			cmd := m.startLoading("Opening browser...")
 			return m, tea.Batch(cmd, cmdOpenURL(m.svc, m.reqGen, m.gen.result.URL))
 		case "c":
@@ -358,11 +395,18 @@ func (m Model) updateGenerateURLKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 
 	if !m.status.HasToken || !m.status.HasHandle {
-		if msg.String() == "s" {
+		switch strings.ToLower(msg.String()) {
+		case "s", "enter":
+			if m.status.HasLegacyPlainToken && !m.status.HasToken {
+				return m.openScreen(screenMigrate)
+			}
 			return m.openScreen(screenSetup)
-		}
-		if msg.String() == "m" && m.status.HasLegacyPlainToken {
-			return m.openScreen(screenMigrate)
+		case "m":
+			if m.status.HasLegacyPlainToken {
+				return m.openScreen(screenMigrate)
+			}
+		case "q":
+			return m, tea.Quit
 		}
 		return m, nil
 	}
@@ -394,24 +438,11 @@ func (m Model) updateSetupKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	switch m.setup.step {
 	case setupStepBackend:
-		switch msg.String() {
-		case "up", "k", "down", "j", "tab":
-			if m.status.GPGAvailable {
-				m.setup.backendIdx = 1 - m.setup.backendIdx
-			}
-			return m, nil
-		case "1":
-			m.setup.backendIdx = 0
-			return m.advanceSetupFromBackend()
-		case "2":
-			if !m.status.GPGAvailable {
-				m.setBanner(bannerWarn, "gpg/gpg2 is not installed in PATH; using Built-in Passphrase Vault.")
-				return m, nil
-			}
-			m.setup.backendIdx = 1
-			return m.advanceSetupFromBackend()
-		case "enter":
-			return m.advanceSetupFromBackend()
+		if backend, ok := m.handleBackendPicker(msg, &m.setup.backendIdx); ok {
+			m.clearBanner()
+			m.setup.backend = backend
+			m.setup.step = setupStepPassphrase
+			return m, m.setup.passInput.Focus()
 		}
 		return m, nil
 
@@ -499,17 +530,6 @@ func (m Model) updateSetupKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m Model) advanceSetupFromBackend() (Model, tea.Cmd) {
-	m.clearBanner()
-	if m.setup.backendIdx == 1 && m.status.GPGAvailable {
-		m.setup.backend = storage.BackendGPG
-	} else {
-		m.setup.backend = storage.BackendVault
-	}
-	m.setup.step = setupStepPassphrase
-	return m, m.setup.passInput.Focus()
-}
-
 func (m Model) updateTokenKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if key.Matches(msg, keys.Back) {
 		m.enterHome()
@@ -518,18 +538,9 @@ func (m Model) updateTokenKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	switch m.token.step {
 	case tokenStepBackend:
-		switch msg.String() {
-		case "up", "k", "down", "j", "tab":
-			if m.status.GPGAvailable {
-				m.token.backendIdx = 1 - m.token.backendIdx
-			}
-			return m, nil
-		case "enter":
-			if m.token.backendIdx == 1 && m.status.GPGAvailable {
-				m.token.backend = storage.BackendGPG
-			} else {
-				m.token.backend = storage.BackendVault
-			}
+		if backend, ok := m.handleBackendPicker(msg, &m.token.backendIdx); ok {
+			m.clearBanner()
+			m.token.backend = backend
 			m.token.step = tokenStepPassphrase
 			return m, m.token.passInput.Focus()
 		}
@@ -633,19 +644,9 @@ func (m Model) updateEncryptionKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	switch m.enc.step {
 	case encStepTarget:
-		switch msg.String() {
-		case "up", "k", "down", "j", "tab":
-			if m.status.GPGAvailable {
-				m.enc.targetIdx = 1 - m.enc.targetIdx
-			}
-			return m, nil
-		case "enter":
-			if m.enc.targetIdx == 1 && m.status.GPGAvailable {
-				m.enc.target = storage.BackendGPG
-			} else {
-				m.enc.target = storage.BackendVault
-			}
+		if backend, ok := m.handleBackendPicker(msg, &m.enc.targetIdx); ok {
 			m.clearBanner()
+			m.enc.target = backend
 			if m.status.HasToken {
 				m.enc.step = encStepCurrentPass
 				return m, m.enc.currentPassInput.Focus()
@@ -733,20 +734,18 @@ func (m Model) updateMigrateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
+	if !m.status.HasLegacyDir && !m.status.HasLegacyPlainToken {
+		if key.Matches(msg, keys.Enter) || msg.String() == "q" {
+			m.enterHome()
+			return m, nil
+		}
+		return m, nil
+	}
+
 	switch m.migrate.step {
 	case migrateStepBackend:
-		switch msg.String() {
-		case "up", "k", "down", "j", "tab":
-			if m.status.GPGAvailable {
-				m.migrate.backendIdx = 1 - m.migrate.backendIdx
-			}
-			return m, nil
-		case "enter":
-			if m.migrate.backendIdx == 1 && m.status.GPGAvailable {
-				m.migrate.target = storage.BackendGPG
-			} else {
-				m.migrate.target = storage.BackendVault
-			}
+		if backend, ok := m.handleBackendPicker(msg, &m.migrate.backendIdx); ok {
+			m.migrate.target = backend
 			if !m.status.HasLegacyPlainToken {
 				loadCmd := m.startLoading("Migrating legacy configuration...")
 				return m, tea.Batch(loadCmd, cmdMigrateLegacy(m.svc, m.reqGen, m.migrate.target, ""))

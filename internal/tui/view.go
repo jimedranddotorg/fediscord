@@ -22,31 +22,37 @@ func (m Model) View() string {
 		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, m.theme.warning.Render(msg))
 	}
 
-	contentWidth := min(max(m.width-4, minTermWidth-4), 84)
+	cardW := m.cardWidth()
+	innerW := max(cardW-6, 20)
 
-	header := m.renderHeader()
-	statusBar := m.renderStatusBar()
-	banner := m.renderBanner(contentWidth)
-	body := m.renderBody(contentWidth)
-	footer := m.renderFooter()
+	header := m.renderHeaderCard(cardW, innerW)
+	banner := m.renderBanner(cardW)
+	body := m.renderBody(cardW, innerW)
+	footer := m.theme.footer.Width(cardW).Align(lipgloss.Center).Render(m.footerText())
 
-	sections := []string{header, statusBar}
+	sections := []string{header}
 	if banner != "" {
 		sections = append(sections, banner)
 	}
 	sections = append(sections, body, footer)
 
-	joined := lipgloss.JoinVertical(lipgloss.Left, sections...)
-	return lipgloss.NewStyle().Padding(1, 2).MaxWidth(m.width).Render(joined)
+	frame := lipgloss.JoinVertical(lipgloss.Center, sections...)
+	return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, frame)
 }
 
-func (m Model) renderHeader() string {
-	title := m.theme.title.Render("fediscord") + " " + m.theme.muted.Render(m.svc.Version())
-	sub := m.theme.subtitle.Render("Fediverse ↔ Discord Mastodon Verification Tool")
-	return lipgloss.JoinVertical(lipgloss.Left, title, sub)
+func (m Model) renderHeaderCard(cardW, innerW int) string {
+	leftTitle := m.theme.title.Render("fediscord") + " " + m.theme.subtitle.Render("· Mastodon ↔ Discord")
+	ver := m.theme.muted.Render(m.svc.Version())
+
+	gap := max(innerW-lipgloss.Width(leftTitle)-lipgloss.Width(ver), 1)
+	topRow := leftTitle + strings.Repeat(" ", gap) + ver
+	statusRow := m.renderStatusBar(innerW)
+
+	content := lipgloss.JoinVertical(lipgloss.Left, topRow, statusRow)
+	return m.theme.headerBox.Width(cardW).Render(content)
 }
 
-func (m Model) renderStatusBar() string {
+func (m Model) renderStatusBar(innerW int) string {
 	var tokenPart string
 	switch {
 	case m.status.HasToken:
@@ -54,22 +60,24 @@ func (m Model) renderStatusBar() string {
 	case m.status.HasLegacyPlainToken:
 		tokenPart = m.theme.warning.Render("! Token: legacy plain-text")
 	default:
-		tokenPart = m.theme.muted.Render("- Token: not set")
+		tokenPart = m.theme.muted.Render("○ Token: not set")
 	}
 
 	var handlePart string
 	if m.status.HasHandle {
 		handlePart = m.theme.success.Render("✓ @" + m.status.Handle)
 	} else {
-		handlePart = m.theme.muted.Render("- Handle: not set")
+		handlePart = m.theme.muted.Render("○ Handle: not set")
 	}
 
-	return tokenPart + "   " + handlePart
+	return lipgloss.NewStyle().MaxWidth(innerW).Render(tokenPart + "   " + handlePart)
 }
 
 func (m Model) renderBanner(width int) string {
 	if m.loading {
-		return m.theme.accent.Render(m.spinner.View() + " " + m.loadingMsg)
+		return lipgloss.NewStyle().Width(width).Padding(0, 1).Render(
+			m.theme.accent.Render(m.spinner.View() + " " + m.loadingMsg),
+		)
 	}
 
 	if m.bannerMsg == "" || m.bannerKind == bannerNone {
@@ -93,138 +101,144 @@ func (m Model) renderBanner(width int) string {
 		style = m.theme.accent
 	}
 
-	return style.Width(width).Render(prefix + m.bannerMsg)
+	return style.Width(width).Padding(0, 1).Render(prefix + m.bannerMsg)
 }
 
-func (m Model) renderBody(width int) string {
+func (m Model) renderBody(cardW, innerW int) string {
 	var content string
+	panelStyle := m.theme.panel
+	if m.height >= 26 {
+		panelStyle = panelStyle.Padding(1, 2)
+	}
 
 	switch m.screen {
 	case screenHome:
-		content = m.viewHome()
+		content = m.viewHome(innerW)
 	case screenGenerateURL:
-		content = m.viewGenerateURL(width)
+		content = m.viewGenerateURL(innerW)
 	case screenSetup:
-		content = m.viewSetup()
+		content = m.viewSetup(innerW)
 	case screenStatus:
-		content = m.viewStatus()
+		content = m.viewStatus(innerW)
 	case screenUpdateToken:
-		content = m.viewUpdateToken()
+		content = m.viewUpdateToken(innerW)
 	case screenUpdateHandle:
-		content = m.viewUpdateHandle()
+		content = m.viewUpdateHandle(innerW)
 	case screenEncryption:
-		content = m.viewEncryption()
+		content = m.viewEncryption(innerW)
 	case screenCheck:
-		content = m.viewCheck()
+		content = m.viewCheck(innerW)
 	case screenMigrate:
-		content = m.viewMigrate()
+		content = m.viewMigrate(innerW)
 	case screenReset:
-		content = m.viewReset()
+		panelStyle = m.theme.dangerPanel
+		if m.height >= 26 {
+			panelStyle = panelStyle.Padding(1, 2)
+		}
+		content = m.viewReset(innerW)
 	case screenHelp:
-		content = m.viewHelp(width)
+		content = m.viewHelp(innerW)
 	}
 
-	return m.theme.panel.Width(width).Render(content)
+	return panelStyle.Width(cardW).Render(content)
 }
 
-func (m Model) viewHome() string {
+func (m Model) viewHome(innerW int) string {
 	var b strings.Builder
 	b.WriteString(m.theme.accent.Render("Actions"))
-	b.WriteString("\n\n")
+	b.WriteString("\n")
 
 	for i, item := range homeMenu {
-		cursor := "  "
-		title := m.theme.normalItem.Render(fmt.Sprintf("%s) %s", item.key, item.title))
+		label := fmt.Sprintf("%s  %s", item.key, item.title)
 		if i == m.cursor {
-			cursor = m.theme.accent.Render("→ ")
-			title = m.theme.selectedItem.Render(fmt.Sprintf("%s) %s", item.key, item.title))
+			b.WriteString(m.theme.selectedItem.Render("→ "+label) + "\n")
+		} else {
+			b.WriteString(m.theme.normalItem.Render("  "+label) + "\n")
 		}
-		desc := m.theme.muted.Render(" — " + item.description)
-		b.WriteString(cursor + title + desc + "\n")
 	}
 
-	return strings.TrimRight(b.String(), "\n")
+	rule := strings.Repeat("─", min(innerW, 56))
+	b.WriteString(m.theme.divider.Render(rule) + "\n")
+	b.WriteString(m.theme.muted.Width(innerW).Render(homeMenu[m.cursor].description))
+
+	return b.String()
 }
 
-func (m Model) viewGenerateURL(width int) string {
+func (m Model) viewGenerateURL(innerW int) string {
 	var b strings.Builder
-	b.WriteString(m.theme.accent.Render("Generate Connection URL"))
-	b.WriteString("\n\n")
+	b.WriteString(m.theme.accent.Render("Generate Connection URL") + "\n\n")
 
 	if m.gen.stage == genStageResult && m.gen.result != nil {
 		b.WriteString(m.theme.muted.Render("Handle: @"+m.gen.result.Handle) + "\n\n")
-		innerWidth := max(width-8, 24)
-		b.WriteString(m.theme.urlBox.Width(innerWidth).Render(m.gen.result.URL) + "\n\n")
-		b.WriteString("  [o] Simple-access mode: open in browser\n")
-		b.WriteString("  [c] Manual mode: copy URL to clipboard\n")
-		b.WriteString("  [r] Generate again\n")
-		return strings.TrimRight(b.String(), "\n")
+		b.WriteString(m.theme.urlBox.Width(max(innerW-2, 20)).Render(m.gen.result.URL) + "\n\n")
+		b.WriteString("  [enter / o]  Simple-access mode: open in browser\n")
+		b.WriteString("  [c]          Manual mode: copy URL to clipboard\n")
+		b.WriteString("  [r]          Regenerate URL")
+		return b.String()
 	}
 
 	if !m.status.HasToken || !m.status.HasHandle {
 		b.WriteString("Configuration is incomplete.\n\n")
 		if m.status.HasLegacyPlainToken && !m.status.HasToken {
-			b.WriteString("  [m] Migrate legacy plain-text token\n")
+			b.WriteString("  [enter / m]  Migrate legacy plain-text token\n")
 		} else {
-			b.WriteString("  [s] Run Setup Configuration\n")
+			b.WriteString("  [enter / s]  Run Setup Configuration\n")
 		}
 		return strings.TrimRight(b.String(), "\n")
 	}
 
-	modeText := "Manual mode (print URL only)"
+	modeText := "Manual mode (print & copy URL)"
 	if m.gen.openOnSubmit {
-		modeText = "Simple-access mode (auto-open browser + print URL)"
+		modeText = "Simple-access mode (auto-open browser)"
 	}
 
-	b.WriteString("Backend: " + m.status.BackendLabel + "\n")
-	b.WriteString("Handle:  @" + m.status.Handle + "\n")
-	b.WriteString("Mode:    " + m.theme.accent.Render(modeText) + "  " + m.theme.muted.Render("(Tab to toggle)") + "\n\n")
+	b.WriteString("Backend  " + m.status.BackendLabel + "\n")
+	b.WriteString("Handle   @" + m.status.Handle + "\n")
+	b.WriteString("Mode     " + m.theme.accent.Render(modeText) + " " + m.theme.muted.Render("(Tab)") + "\n\n")
 	b.WriteString("Passphrase:\n")
-	b.WriteString(m.gen.passInput.View())
+	b.WriteString(m.renderInputBox(m.gen.passInput.View(), innerW))
 	return b.String()
 }
 
-func (m Model) viewSetup() string {
+func (m Model) viewSetup(innerW int) string {
 	var b strings.Builder
-	b.WriteString(m.theme.accent.Render("Setup Configuration"))
-	b.WriteString("\n\n")
+	b.WriteString(m.theme.accent.Render("Setup Configuration") + "\n\n")
 
 	switch m.setup.step {
 	case setupStepBackend:
-		b.WriteString("Step 1/4 · Choose Encryption Backend (plain-text storage is disabled)\n\n")
-		b.WriteString(m.renderBackendPicker(m.setup.backendIdx))
+		b.WriteString("Step 1/4 · Encryption Backend (plain-text storage is disabled)\n\n")
+		b.WriteString(m.renderBackendPicker(m.setup.backendIdx, innerW))
 	case setupStepPassphrase:
-		b.WriteString("Step 2/4 · Passphrase (" + m.setup.backend.Label() + ")\n\n")
+		b.WriteString("Step 2/4 · Passphrase (" + m.setup.backend.Label() + ")\n")
 		if m.setup.backend == storage.BackendGPG {
 			b.WriteString(m.theme.muted.Render("Leave blank to let gpg-agent/pinentry prompt you.") + "\n")
 		}
-		b.WriteString(m.setup.passInput.View())
+		b.WriteString("\n" + m.renderInputBox(m.setup.passInput.View(), innerW))
 	case setupStepConfirm:
 		b.WriteString("Step 2/4 · Confirm Vault Passphrase\n\n")
-		b.WriteString(m.setup.confirmInput.View())
+		b.WriteString(m.renderInputBox(m.setup.confirmInput.View(), innerW))
 	case setupStepToken:
 		b.WriteString("Step 3/4 · Discord User Account Token\n")
-		b.WriteString(m.theme.muted.Render("Guide: "+m.svc.Settings().TokenGuideURL) + "\n\n")
-		b.WriteString(m.setup.tokenInput.View())
+		b.WriteString(m.theme.muted.Width(innerW).Render("Guide: "+m.svc.Settings().TokenGuideURL) + "\n\n")
+		b.WriteString(m.renderInputBox(m.setup.tokenInput.View(), innerW))
 	case setupStepHandle:
 		b.WriteString("Step 4/4 · Fediverse Handle\n")
 		b.WriteString(m.theme.muted.Render("Example: @alice@mastodon.social (Mastodon/Akkoma/Pleroma)") + "\n\n")
-		b.WriteString(m.setup.handleInput.View())
+		b.WriteString(m.renderInputBox(m.setup.handleInput.View(), innerW))
 	case setupStepProbeWarn:
 		b.WriteString("Instance Probe Warning\n\n")
 		if m.setup.probeResult != nil {
-			b.WriteString(m.theme.warning.Render("! "+m.setup.probeResult.Warning) + "\n\n")
+			b.WriteString(m.theme.warning.Width(innerW).Render("! "+m.setup.probeResult.Warning) + "\n\n")
 		}
-		b.WriteString("Save configuration anyway? [y] Save  /  [n] Edit handle")
+		b.WriteString("Save configuration anyway?  [y / enter] Save   [n / e] Edit handle")
 	}
 
 	return b.String()
 }
 
-func (m Model) viewStatus() string {
+func (m Model) viewStatus(innerW int) string {
 	var b strings.Builder
-	b.WriteString(m.theme.accent.Render("Configuration Status & Paths"))
-	b.WriteString("\n\n")
+	b.WriteString(m.theme.accent.Render("Configuration Status & Paths") + "\n\n")
 
 	tokenState := "Not set"
 	if m.status.HasToken {
@@ -238,114 +252,114 @@ func (m Model) viewStatus() string {
 		handleState = "@" + m.status.Handle
 	}
 
-	b.WriteString(fmt.Sprintf("Token:            %s\n", tokenState))
-	b.WriteString(fmt.Sprintf("Fediverse handle: %s\n", handleState))
-	b.WriteString(fmt.Sprintf("Config directory: %s\n", m.status.ConfigDir))
-	b.WriteString(fmt.Sprintf("Vault file:       %s\n", m.status.TokenVaultPath))
-	b.WriteString(fmt.Sprintf("GPG file:         %s\n", m.status.TokenGPGPath))
-	b.WriteString(fmt.Sprintf("Handle file:      %s\n", m.status.HandlePath))
-	b.WriteString(fmt.Sprintf("Settings file:    %s\n", m.status.SettingsPath))
-	b.WriteString(fmt.Sprintf("GPG in PATH:      %v", m.status.GPGAvailable))
+	wrap := lipgloss.NewStyle().Width(innerW)
+	b.WriteString(wrap.Render("Token:            "+tokenState) + "\n")
+	b.WriteString(wrap.Render("Fediverse handle: "+handleState) + "\n")
+	b.WriteString(wrap.Render(fmt.Sprintf("GPG available:    %v", m.status.GPGAvailable)) + "\n\n")
+	b.WriteString(m.theme.muted.Render("Paths") + "\n")
+	b.WriteString(wrap.Render("Config dir:  "+m.status.ConfigDir) + "\n")
+	b.WriteString(wrap.Render("Vault file:  "+m.status.TokenVaultPath) + "\n")
+	b.WriteString(wrap.Render("GPG file:    "+m.status.TokenGPGPath) + "\n")
+	b.WriteString(wrap.Render("Handle file: "+m.status.HandlePath) + "\n")
+	b.WriteString(wrap.Render("Settings:    " + m.status.SettingsPath))
 
 	if m.status.HasLegacyDir {
-		b.WriteString("\n\n" + m.theme.warning.Render("! Legacy folder: "+m.status.LegacyDir))
+		b.WriteString("\n\n" + m.theme.warning.Width(innerW).Render("! Legacy folder: "+m.status.LegacyDir))
 	}
 
 	return b.String()
 }
 
-func (m Model) viewUpdateToken() string {
+func (m Model) viewUpdateToken(innerW int) string {
 	var b strings.Builder
-	b.WriteString(m.theme.accent.Render("Update Discord Token"))
-	b.WriteString("\n\n")
+	b.WriteString(m.theme.accent.Render("Update Discord Token") + "\n\n")
 
 	switch m.token.step {
 	case tokenStepBackend:
 		b.WriteString("Select encryption backend:\n\n")
-		b.WriteString(m.renderBackendPicker(m.token.backendIdx))
+		b.WriteString(m.renderBackendPicker(m.token.backendIdx, innerW))
 	case tokenStepPassphrase:
 		b.WriteString("Backend: " + m.token.backend.Label() + "\n\n")
 		b.WriteString("Passphrase to encrypt token:\n")
-		b.WriteString(m.token.passInput.View())
+		b.WriteString(m.renderInputBox(m.token.passInput.View(), innerW))
 	case tokenStepConfirm:
 		b.WriteString("Confirm Vault Passphrase:\n\n")
-		b.WriteString(m.token.confirmInput.View())
+		b.WriteString(m.renderInputBox(m.token.confirmInput.View(), innerW))
 	case tokenStepToken:
 		b.WriteString("New Discord user account token:\n\n")
-		b.WriteString(m.token.tokenInput.View())
+		b.WriteString(m.renderInputBox(m.token.tokenInput.View(), innerW))
 	}
 
 	return b.String()
 }
 
-func (m Model) viewUpdateHandle() string {
+func (m Model) viewUpdateHandle(innerW int) string {
 	var b strings.Builder
-	b.WriteString(m.theme.accent.Render("Update Fediverse Handle"))
-	b.WriteString("\n\n")
+	b.WriteString(m.theme.accent.Render("Update Fediverse Handle") + "\n\n")
 
 	switch m.handle.step {
 	case handleStepInput:
 		b.WriteString("Enter new Fediverse handle:\n\n")
-		b.WriteString(m.handle.input.View())
+		b.WriteString(m.renderInputBox(m.handle.input.View(), innerW))
 	case handleStepProbeWarn:
 		if m.handle.probeResult != nil {
-			b.WriteString(m.theme.warning.Render("! "+m.handle.probeResult.Warning) + "\n\n")
+			b.WriteString(m.theme.warning.Width(innerW).Render("! "+m.handle.probeResult.Warning) + "\n\n")
 		}
-		b.WriteString("Save handle anyway? [y] Save  /  [n] Edit handle")
+		b.WriteString("Save handle anyway?  [y / enter] Save   [n / e] Edit handle")
 	}
 
 	return b.String()
 }
 
-func (m Model) viewEncryption() string {
+func (m Model) viewEncryption(innerW int) string {
 	var b strings.Builder
-	b.WriteString(m.theme.accent.Render("Encryption Settings"))
-	b.WriteString("\n\n")
+	b.WriteString(m.theme.accent.Render("Encryption Settings") + "\n\n")
 	b.WriteString("Active backend: " + m.status.BackendLabel + "\n\n")
 
 	switch m.enc.step {
 	case encStepTarget:
-		b.WriteString("Choose target backend (choose Vault to rotate passphrase):\n\n")
-		b.WriteString(m.renderBackendPicker(m.enc.targetIdx))
+		b.WriteString("Choose target backend (pick Vault to rotate passphrase):\n\n")
+		b.WriteString(m.renderBackendPicker(m.enc.targetIdx, innerW))
 	case encStepCurrentPass:
 		b.WriteString("Current passphrase to unlock existing token:\n\n")
-		b.WriteString(m.enc.currentPassInput.View())
+		b.WriteString(m.renderInputBox(m.enc.currentPassInput.View(), innerW))
 	case encStepNewPass:
 		b.WriteString("New passphrase for " + m.enc.target.Label() + ":\n\n")
-		b.WriteString(m.enc.newPassInput.View())
+		b.WriteString(m.renderInputBox(m.enc.newPassInput.View(), innerW))
 	case encStepConfirmPass:
 		b.WriteString("Confirm new vault passphrase:\n\n")
-		b.WriteString(m.enc.confirmInput.View())
+		b.WriteString(m.renderInputBox(m.enc.confirmInput.View(), innerW))
 	}
 
 	return b.String()
 }
 
-func (m Model) viewCheck() string {
+func (m Model) viewCheck(innerW int) string {
 	var b strings.Builder
-	b.WriteString(m.theme.accent.Render("Check Instance Compatibility"))
-	b.WriteString("\n\n")
+	b.WriteString(m.theme.accent.Render("Check Instance Compatibility") + "\n\n")
 	b.WriteString("Handle to probe (/api/v1/instance):\n\n")
-	b.WriteString(m.check.input.View())
+	b.WriteString(m.renderInputBox(m.check.input.View(), innerW))
 
 	if m.check.result != nil {
 		b.WriteString("\n\n")
 		b.WriteString(fmt.Sprintf("Normalized: @%s\n", m.check.result.Handle))
 		b.WriteString(fmt.Sprintf("Instance:   %s\n", m.check.result.Instance))
+		if m.check.result.Info.Title != "" {
+			b.WriteString(lipgloss.NewStyle().Width(innerW).Render("Title:      "+m.check.result.Info.Title) + "\n")
+		}
 		if m.check.result.Compatible {
 			b.WriteString(m.theme.success.Render("Status:     ✓ Compatible (" + m.check.result.Info.Version + ")"))
 		} else {
-			b.WriteString(m.theme.warning.Render("Status:     ! " + m.check.result.Warning))
+			b.WriteString(m.theme.warning.Width(innerW).Render("Status:     ! " + m.check.result.Warning))
 		}
 	}
 
 	return b.String()
 }
 
-func (m Model) viewMigrate() string {
+func (m Model) viewMigrate(innerW int) string {
 	var b strings.Builder
-	b.WriteString(m.theme.accent.Render("Migrate Legacy Data"))
-	b.WriteString("\n\n")
+	b.WriteString(m.theme.accent.Render("Migrate Legacy Data") + "\n\n")
 
 	if !m.status.HasLegacyDir && !m.status.HasLegacyPlainToken {
 		b.WriteString("No legacy ~/.fediverse-discord or plain-text token files found.")
@@ -355,43 +369,49 @@ func (m Model) viewMigrate() string {
 	switch m.migrate.step {
 	case migrateStepBackend:
 		b.WriteString("Encrypt legacy credentials using:\n\n")
-		b.WriteString(m.renderBackendPicker(m.migrate.backendIdx))
+		b.WriteString(m.renderBackendPicker(m.migrate.backendIdx, innerW))
 	case migrateStepPass:
 		b.WriteString("Passphrase for " + m.migrate.target.Label() + ":\n\n")
-		b.WriteString(m.migrate.passInput.View())
+		b.WriteString(m.renderInputBox(m.migrate.passInput.View(), innerW))
 	case migrateStepConfirm:
 		b.WriteString("Confirm vault passphrase:\n\n")
-		b.WriteString(m.migrate.confirmInput.View())
+		b.WriteString(m.renderInputBox(m.migrate.confirmInput.View(), innerW))
 	}
 
 	return b.String()
 }
 
-func (m Model) viewReset() string {
+func (m Model) viewReset(innerW int) string {
 	var b strings.Builder
-	b.WriteString(m.theme.err.Render("Delete All Configuration Data"))
-	b.WriteString("\n\n")
-	b.WriteString("This permanently removes your encrypted token, handle, and settings.\n\n")
-	b.WriteString(m.reset.input.View())
+	b.WriteString(m.theme.err.Render("Delete All Configuration Data") + "\n\n")
+	b.WriteString(lipgloss.NewStyle().Width(innerW).Render(
+		"This permanently deletes your encrypted token, handle, and settings.",
+	) + "\n\n")
+	b.WriteString("Type DELETE to confirm:\n")
+	b.WriteString(m.renderInputBox(m.reset.input.View(), innerW))
 	return b.String()
 }
 
-func (m Model) viewHelp(width int) string {
+func (m Model) viewHelp(innerW int) string {
 	var b strings.Builder
-	b.WriteString(m.theme.accent.Render("Help & Compatibility"))
-	b.WriteString("\n\n")
-	b.WriteString("1. fediscord queries Discord's Mastodon authorize API using your saved user token.\n")
-	b.WriteString("2. Simple-access mode opens the verification URL directly in your browser.\n")
-	b.WriteString("   Manual mode prints/copies the URL for you to paste manually.\n\n")
-	b.WriteString("Security: Plain-text storage is removed. Tokens use Argon2id + AES-256-GCM or GPG.\n")
-	b.WriteString("Guide:    " + m.svc.Settings().TokenGuideURL + "\n\n")
-	b.WriteString("Compatible:   Mastodon, Akkoma, Pleroma, Glitch-Soc, Hometown\n")
-	b.WriteString("Incompatible: " + strings.Join(m.svc.Settings().IncompatiblePlatforms, ", "))
+	wrap := lipgloss.NewStyle().Width(innerW)
 
-	return lipgloss.NewStyle().Width(max(width-6, 20)).Render(b.String())
+	b.WriteString(m.theme.accent.Render("Help & Compatibility") + "\n\n")
+	b.WriteString(wrap.Render("1. fediscord obtains your Mastodon verification URL from Discord.") + "\n")
+	b.WriteString(wrap.Render("2. Simple-access opens the URL in your browser; Manual prints/copies it.") + "\n\n")
+	b.WriteString(wrap.Render("Security:     Plain-text tokens disabled (Argon2id Vault or GPG).") + "\n")
+	b.WriteString(wrap.Render("Token guide:  "+m.svc.Settings().TokenGuideURL) + "\n\n")
+	b.WriteString(wrap.Render("Compatible:   Mastodon, Akkoma, Pleroma, Glitch-Soc, Hometown") + "\n")
+	b.WriteString(wrap.Render("Incompatible: " + strings.Join(m.svc.Settings().IncompatiblePlatforms, ", ")))
+
+	return b.String()
 }
 
-func (m Model) renderBackendPicker(selected int) string {
+func (m Model) renderInputBox(view string, innerW int) string {
+	return m.theme.inputBox.Width(max(innerW-2, 20)).Render(view)
+}
+
+func (m Model) renderBackendPicker(selected, innerW int) string {
 	opt0 := "  1) Built-in Passphrase Vault (Argon2id + AES-256-GCM)"
 	opt1 := "  2) GPG Symmetric (AES-256)"
 	if !m.status.GPGAvailable {
@@ -404,18 +424,28 @@ func (m Model) renderBackendPicker(selected int) string {
 		opt1 = m.theme.selectedItem.Render("→ 2) GPG Symmetric (AES-256)")
 	}
 
-	return opt0 + "\n" + opt1
+	wrap := lipgloss.NewStyle().MaxWidth(innerW)
+	return wrap.Render(opt0) + "\n" + wrap.Render(opt1)
 }
 
-func (m Model) renderFooter() string {
+func (m Model) footerText() string {
 	if m.loading {
-		return m.theme.footer.Render("esc: cancel  ·  ctrl+c: quit")
+		return "esc: cancel  ·  ctrl+c: quit"
 	}
-	if m.screen == screenHome {
-		return m.theme.footer.Render("↑/↓ j/k: navigate  ·  enter / 1-9: open  ·  ?: help  ·  q: quit")
+	switch m.screen {
+	case screenHome:
+		return "↑/↓ j/k: navigate  ·  enter / 1-9: select  ·  ?: help  ·  q: quit"
+	case screenStatus, screenHelp:
+		return "enter / esc: back to menu"
+	case screenGenerateURL:
+		if m.gen.stage == genStageResult {
+			return "enter / o: open browser  ·  c: copy URL  ·  r: regenerate  ·  esc: menu"
+		}
+		if !m.status.HasToken || !m.status.HasHandle {
+			return "enter: setup/migrate  ·  esc: menu"
+		}
+		return "tab: toggle mode  ·  enter: submit  ·  esc: menu"
+	default:
+		return "enter: submit  ·  esc: back  ·  ctrl+c: quit"
 	}
-	if m.screen == screenGenerateURL && m.gen.stage == genStageResult {
-		return m.theme.footer.Render("o: open browser  ·  c: copy URL  ·  r: regenerate  ·  esc: menu  ·  q: quit")
-	}
-	return m.theme.footer.Render("enter: submit  ·  esc: back to menu  ·  ctrl+c: quit")
 }
